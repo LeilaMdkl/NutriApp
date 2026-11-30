@@ -7,6 +7,7 @@ import {
   DietType,
 } from '@/lib/nutrients-rules';
 import { buildDailyTimeline, TimelineSlot } from '@/lib/timeline-planner';
+import type { ShoppingItem } from '@/app/api/plan/route';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -34,7 +35,12 @@ export default function NutriAppCoach() {
   const [lunchTime, setLunchTime] = useState<string>('12:30');
   const [isHydrated, setIsHydrated] = useState<boolean>(false);
 
-  // Chargement des préférences depuis localStorage côté client
+  // États liés à l'appel API de liste de courses
+  const [shoppingList, setShoppingList] = useState<ShoppingItem[]>([]);
+  const [checkedItems, setCheckedItems] = useState<string[]>([]);
+  const [isLoadingPlan, setIsLoadingPlan] = useState<boolean>(false);
+  const [apiError, setApiError] = useState<string | null>(null);
+
   useEffect(() => {
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
@@ -57,13 +63,12 @@ export default function NutriAppCoach() {
         }
       }
     } catch {
-      // Ignore les erreurs d'accès au storage (navigation privée restrictive)
+      // Ignore si localStorage est bloqué
     } finally {
       setIsHydrated(true);
     }
   }, []);
 
-  // Sauvegarde automatique dès qu'une préférence change (après hydratation)
   useEffect(() => {
     if (!isHydrated) return;
     try {
@@ -78,7 +83,7 @@ export default function NutriAppCoach() {
         })
       );
     } catch {
-      // Ignore si quota dépassé ou indisponible
+      // Ignore si quota dépassé
     }
   }, [selectedNutrients, diet, drinksCoffeeOrTea, coffeeTime, lunchTime, isHydrated]);
 
@@ -86,6 +91,44 @@ export default function NutriAppCoach() {
     setSelectedNutrients((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
     );
+  };
+
+  const toggleCheckedItem = (name: string) => {
+    setCheckedItems((prev) =>
+      prev.includes(name) ? prev.filter((item) => item !== name) : [...prev, name]
+    );
+  };
+
+  // Appel asynchrone vers notre Route Handler Next.js (/api/plan)
+  const handleGenerateShoppingList = async () => {
+    setIsLoadingPlan(true);
+    setApiError(null);
+
+    try {
+      const response = await fetch('/api/plan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          nutrients: selectedNutrients,
+          diet,
+        }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        setApiError(data.error || 'Impossible de générer la liste.');
+        setShoppingList([]);
+        return;
+      }
+
+      setShoppingList(data.shoppingList);
+      setCheckedItems([]);
+    } catch {
+      setApiError('Erreur réseau lors de la communication avec le serveur.');
+    } finally {
+      setIsLoadingPlan(false);
+    }
   };
 
   const crossAlerts = useMemo(() => {
@@ -140,7 +183,7 @@ export default function NutriAppCoach() {
           <CardHeader>
             <CardTitle>1. Tes carences & habitudes</CardTitle>
             <CardDescription>
-              Tes préférences sont sauvegardées localement dans ton navigateur (`localStorage`).
+              Tes préférences sont sauvegardées localement dans ton navigateur.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-6">
@@ -197,7 +240,6 @@ export default function NutriAppCoach() {
               </Button>
             </div>
 
-            {/* Horaires repères */}
             <div className="grid gap-4 sm:grid-cols-2">
               {drinksCoffeeOrTea && (
                 <div className="space-y-1.5">
@@ -224,8 +266,71 @@ export default function NutriAppCoach() {
                 />
               </div>
             </div>
+
+            {/* Action Backend : Génération de la liste de courses */}
+            <div className="pt-2 border-t flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <p className="text-xs text-zinc-500">
+                Génère une liste de courses consolidée (aliments riches + boosters) via l’API serveur.
+              </p>
+              <Button
+                type="button"
+                onClick={handleGenerateShoppingList}
+                disabled={isLoadingPlan || selectedNutrients.length === 0}
+                className="bg-zinc-900 hover:bg-zinc-800"
+              >
+                {isLoadingPlan ? 'Génération...' : 'Générer ma liste de courses'}
+              </Button>
+            </div>
+
+            {apiError && (
+              <p className="text-sm text-rose-600 bg-rose-50 p-3 rounded-lg border border-rose-200">
+                {apiError}
+              </p>
+            )}
           </CardContent>
         </Card>
+
+        {/* Liste de courses générée par l'API */}
+        {shoppingList.length > 0 && (
+          <Card className="border-emerald-200">
+            <CardHeader>
+              <CardTitle>Liste de courses optimisée ({shoppingList.length} articles)</CardTitle>
+              <CardDescription>
+                Clique sur un aliment pour le cocher pendant tes courses.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <ul className="grid gap-2 sm:grid-cols-2">
+                {shoppingList.map((item) => {
+                  const isChecked = checkedItems.includes(item.name);
+                  return (
+                    <li key={item.name}>
+                      <button
+                        type="button"
+                        onClick={() => toggleCheckedItem(item.name)}
+                        className={`w-full text-left p-2.5 rounded-lg border transition flex items-start justify-between gap-2 ${
+                          isChecked
+                            ? 'bg-zinc-100 border-zinc-200 opacity-60 line-through'
+                            : 'bg-white hover:bg-zinc-50 border-zinc-200'
+                        }`}
+                      >
+                        <div>
+                          <p className="text-sm font-medium">{item.name}</p>
+                          <p className="text-xs text-zinc-500">
+                            {item.role} • {item.linkedNutrients.join(', ')}
+                          </p>
+                        </div>
+                        <span className="text-xs font-mono px-2 py-0.5 rounded bg-emerald-50 text-emerald-800">
+                          {isChecked ? '✓' : 'À prendre'}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </CardContent>
+          </Card>
+        )}
 
         {/* Repères horaires de la journée */}
         {timelineSlots.length > 0 && (
