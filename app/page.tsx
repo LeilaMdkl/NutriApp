@@ -1,13 +1,17 @@
 'use client';
 
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import {
   NUTRIENT_RULES,
   NutrientId,
   DietType,
 } from '@/lib/nutrients-rules';
+import { buildDailyTimeline, TimelineSlot } from '@/lib/timeline-planner';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+
+const STORAGE_KEY = 'nutriapp_prefs_v1';
 
 const DIET_LABELS: Record<DietType, string> = {
   omnivore: 'Omnivore',
@@ -16,10 +20,67 @@ const DIET_LABELS: Record<DietType, string> = {
   vegan: 'Végétalien',
 };
 
+const TONE_STYLES: Record<TimelineSlot['tone'], string> = {
+  emerald: 'border-emerald-200 bg-emerald-50/80 text-emerald-950',
+  amber: 'border-amber-200 bg-amber-50/80 text-amber-950',
+  sky: 'border-sky-200 bg-sky-50/80 text-sky-950',
+};
+
 export default function NutriAppCoach() {
   const [selectedNutrients, setSelectedNutrients] = useState<NutrientId[]>(['iron', 'vit_d']);
   const [diet, setDiet] = useState<DietType>('omnivore');
   const [drinksCoffeeOrTea, setDrinksCoffeeOrTea] = useState<boolean>(true);
+  const [coffeeTime, setCoffeeTime] = useState<string>('08:00');
+  const [lunchTime, setLunchTime] = useState<string>('12:30');
+  const [isHydrated, setIsHydrated] = useState<boolean>(false);
+
+  // Chargement des préférences depuis localStorage côté client
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed.selectedNutrients)) {
+          setSelectedNutrients(parsed.selectedNutrients);
+        }
+        if (parsed.diet && parsed.diet in DIET_LABELS) {
+          setDiet(parsed.diet);
+        }
+        if (typeof parsed.drinksCoffeeOrTea === 'boolean') {
+          setDrinksCoffeeOrTea(parsed.drinksCoffeeOrTea);
+        }
+        if (typeof parsed.coffeeTime === 'string') {
+          setCoffeeTime(parsed.coffeeTime);
+        }
+        if (typeof parsed.lunchTime === 'string') {
+          setLunchTime(parsed.lunchTime);
+        }
+      }
+    } catch {
+      // Ignore les erreurs d'accès au storage (navigation privée restrictive)
+    } finally {
+      setIsHydrated(true);
+    }
+  }, []);
+
+  // Sauvegarde automatique dès qu'une préférence change (après hydratation)
+  useEffect(() => {
+    if (!isHydrated) return;
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          selectedNutrients,
+          diet,
+          drinksCoffeeOrTea,
+          coffeeTime,
+          lunchTime,
+        })
+      );
+    } catch {
+      // Ignore si quota dépassé ou indisponible
+    }
+  }, [selectedNutrients, diet, drinksCoffeeOrTea, coffeeTime, lunchTime, isHydrated]);
 
   const toggleNutrient = (id: NutrientId) => {
     setSelectedNutrients((prev) =>
@@ -27,7 +88,6 @@ export default function NutriAppCoach() {
     );
   };
 
-  // Détection intelligente des conflits entre nutriments sélectionnés
   const crossAlerts = useMemo(() => {
     const alerts: string[] = [];
     if (selectedNutrients.includes('iron') && selectedNutrients.includes('zinc')) {
@@ -48,10 +108,21 @@ export default function NutriAppCoach() {
     return alerts;
   }, [selectedNutrients, drinksCoffeeOrTea]);
 
+  const timelineSlots = useMemo(
+    () =>
+      buildDailyTimeline({
+        hasIron: selectedNutrients.includes('iron'),
+        hasVitD: selectedNutrients.includes('vit_d'),
+        drinksCoffeeOrTea,
+        coffeeTime,
+        lunchTime,
+      }),
+    [selectedNutrients, drinksCoffeeOrTea, coffeeTime, lunchTime]
+  );
+
   return (
     <main className="min-h-screen bg-zinc-50 text-zinc-900 py-10 px-4">
       <div className="max-w-4xl mx-auto space-y-8">
-        {/* En-tête */}
         <header className="space-y-2">
           <span className="inline-block text-xs font-semibold uppercase tracking-wider px-3 py-1 rounded-full bg-emerald-100 text-emerald-800">
             NutriApp • Coach Anti-Carences
@@ -69,11 +140,10 @@ export default function NutriAppCoach() {
           <CardHeader>
             <CardTitle>1. Tes carences & habitudes</CardTitle>
             <CardDescription>
-              Aucune donnée médicale n’est stockée en ligne : tout est calculé directement sur ton appareil.
+              Tes préférences sont sauvegardées localement dans ton navigateur (`localStorage`).
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-6">
-            {/* Sélection des carences */}
             <div className="space-y-2">
               <p className="text-sm font-medium">Quelles carences veux-tu corriger ?</p>
               <div className="flex flex-wrap gap-2">
@@ -95,7 +165,6 @@ export default function NutriAppCoach() {
               </div>
             </div>
 
-            {/* Régime alimentaire */}
             <div className="space-y-2">
               <p className="text-sm font-medium">Ton régime alimentaire</p>
               <div className="flex flex-wrap gap-2">
@@ -113,7 +182,6 @@ export default function NutriAppCoach() {
               </div>
             </div>
 
-            {/* Habitude Café / Thé */}
             <div className="flex items-center justify-between p-3 rounded-lg bg-zinc-100">
               <div>
                 <p className="text-sm font-medium">Consommes-tu du café ou du thé au quotidien ?</p>
@@ -128,8 +196,64 @@ export default function NutriAppCoach() {
                 {drinksCoffeeOrTea ? 'Oui' : 'Non'}
               </Button>
             </div>
+
+            {/* Horaires repères */}
+            <div className="grid gap-4 sm:grid-cols-2">
+              {drinksCoffeeOrTea && (
+                <div className="space-y-1.5">
+                  <label htmlFor="coffee-time" className="text-sm font-medium">
+                    Heure de ton 1er café / thé
+                  </label>
+                  <Input
+                    id="coffee-time"
+                    type="time"
+                    value={coffeeTime}
+                    onChange={(e) => setCoffeeTime(e.target.value)}
+                  />
+                </div>
+              )}
+              <div className="space-y-1.5">
+                <label htmlFor="lunch-time" className="text-sm font-medium">
+                  Heure approximative du déjeuner
+                </label>
+                <Input
+                  id="lunch-time"
+                  type="time"
+                  value={lunchTime}
+                  onChange={(e) => setLunchTime(e.target.value)}
+                />
+              </div>
+            </div>
           </CardContent>
         </Card>
+
+        {/* Repères horaires de la journée */}
+        {timelineSlots.length > 0 && (
+          <Card>
+            <CardHeader>
+              <CardTitle>2. Repères horaires indicatifs de la journée</CardTitle>
+              <CardDescription>
+                Calculés à partir de tes horaires habituels pour éviter les collisions d’absorption.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {timelineSlots.map((slot) => (
+                <div
+                  key={slot.id}
+                  className={`p-3 rounded-lg border flex flex-col sm:flex-row sm:items-center gap-3 ${TONE_STYLES[slot.tone]}`}
+                >
+                  <span className="font-mono text-sm font-bold px-2.5 py-1 rounded bg-white/80 w-fit">
+                    {slot.timeLabel}
+                  </span>
+                  <div className="space-y-0.5">
+                    <p className="text-sm font-semibold">{slot.title}</p>
+                    <p className="text-xs opacity-90">{slot.detail}</p>
+                  </div>
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+        )}
 
         {/* Alertes croisées intelligentes */}
         {crossAlerts.length > 0 && (
@@ -168,7 +292,6 @@ export default function NutriAppCoach() {
                     <CardDescription>{rule.shortDesc}</CardDescription>
                   </CardHeader>
                   <CardContent className="space-y-5 text-sm">
-                    {/* Top aliments */}
                     <div>
                       <h3 className="font-semibold mb-1.5">Aliments à privilégier ({DIET_LABELS[diet]})</h3>
                       <ul className="space-y-1 text-zinc-700">
@@ -183,7 +306,6 @@ export default function NutriAppCoach() {
                       </ul>
                     </div>
 
-                    {/* Boosters */}
                     <div className="p-3 rounded-lg bg-emerald-50 text-emerald-950 space-y-1">
                       <h3 className="font-semibold">Boosters d’absorption</h3>
                       {rule.boosters.map((b) => (
@@ -196,7 +318,6 @@ export default function NutriAppCoach() {
                       ))}
                     </div>
 
-                    {/* Inhibiteurs */}
                     <div className="p-3 rounded-lg bg-rose-50 text-rose-950 space-y-1">
                       <h3 className="font-semibold">À éviter au même moment</h3>
                       {rule.inhibitors.map((inh) => (
@@ -209,7 +330,6 @@ export default function NutriAppCoach() {
                       ))}
                     </div>
 
-                    {/* Combo repas */}
                     {compatibleCombos.length > 0 && (
                       <div>
                         <h3 className="font-semibold mb-1">Idée d’assiette optimisée</h3>
@@ -222,7 +342,6 @@ export default function NutriAppCoach() {
                       </div>
                     )}
 
-                    {/* Conseil complément */}
                     <div className="pt-2 border-t text-xs text-zinc-600">
                       <strong>Si tu prends un complément :</strong> {rule.supplementTip}
                     </div>
@@ -233,7 +352,6 @@ export default function NutriAppCoach() {
           </div>
         )}
 
-        {/* Mention légale claire */}
         <footer className="text-xs text-zinc-500 border-t pt-4">
           Outil d’information nutritionnelle et d’organisation culinaire. Ne remplace pas un avis médical : valide toujours la posologie de tes compléments avec ton médecin ou pharmacien.
         </footer>
