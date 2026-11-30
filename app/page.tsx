@@ -7,12 +7,15 @@ import {
   DietType,
 } from '@/lib/nutrients-rules';
 import { buildDailyTimeline, TimelineSlot } from '@/lib/timeline-planner';
+import { getLocalDateKey, loadDailyChecklist } from '@/lib/daily-tracker';
+import { filterFoodsByDietAndQuery } from '@/lib/food-filter';
 import type { ShoppingItem } from '@/app/api/plan/route';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 
-const STORAGE_KEY = 'nutriapp_prefs_v1';
+const PREFS_STORAGE_KEY = 'nutriapp_prefs_v1';
+const DAILY_STORAGE_KEY = 'nutriapp_daily_v1';
 
 const DIET_LABELS: Record<DietType, string> = {
   omnivore: 'Omnivore',
@@ -33,19 +36,27 @@ export default function NutriAppCoach() {
   const [drinksCoffeeOrTea, setDrinksCoffeeOrTea] = useState<boolean>(true);
   const [coffeeTime, setCoffeeTime] = useState<string>('08:00');
   const [lunchTime, setLunchTime] = useState<string>('12:30');
+  const [foodSearch, setFoodSearch] = useState<string>('');
   const [isHydrated, setIsHydrated] = useState<boolean>(false);
 
-  // États liés à l'appel API de liste de courses
+  // Suivi quotidien (réinitialisé automatiquement chaque jour)
+  const [todayKey, setTodayKey] = useState<string>(() => getLocalDateKey());
+  const [completedDailyIds, setCompletedDailyIds] = useState<string[]>([]);
+
+  // Liste de courses via API
   const [shoppingList, setShoppingList] = useState<ShoppingItem[]>([]);
   const [checkedItems, setCheckedItems] = useState<string[]>([]);
   const [isLoadingPlan, setIsLoadingPlan] = useState<boolean>(false);
   const [apiError, setApiError] = useState<string | null>(null);
 
   useEffect(() => {
+    const currentDateKey = getLocalDateKey();
+    setTodayKey(currentDateKey);
+
     try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
+      const rawPrefs = window.localStorage.getItem(PREFS_STORAGE_KEY);
+      if (rawPrefs) {
+        const parsed = JSON.parse(rawPrefs);
         if (Array.isArray(parsed.selectedNutrients)) {
           setSelectedNutrients(parsed.selectedNutrients);
         }
@@ -62,8 +73,11 @@ export default function NutriAppCoach() {
           setLunchTime(parsed.lunchTime);
         }
       }
+
+      const rawDaily = window.localStorage.getItem(DAILY_STORAGE_KEY);
+      setCompletedDailyIds(loadDailyChecklist(rawDaily, currentDateKey));
     } catch {
-      // Ignore si localStorage est bloqué
+      // Ignore si localStorage indisponible
     } finally {
       setIsHydrated(true);
     }
@@ -73,7 +87,7 @@ export default function NutriAppCoach() {
     if (!isHydrated) return;
     try {
       window.localStorage.setItem(
-        STORAGE_KEY,
+        PREFS_STORAGE_KEY,
         JSON.stringify({
           selectedNutrients,
           diet,
@@ -87,9 +101,30 @@ export default function NutriAppCoach() {
     }
   }, [selectedNutrients, diet, drinksCoffeeOrTea, coffeeTime, lunchTime, isHydrated]);
 
+  useEffect(() => {
+    if (!isHydrated) return;
+    try {
+      window.localStorage.setItem(
+        DAILY_STORAGE_KEY,
+        JSON.stringify({
+          dateKey: todayKey,
+          completedIds: completedDailyIds,
+        })
+      );
+    } catch {
+      // Ignore si quota dépassé
+    }
+  }, [todayKey, completedDailyIds, isHydrated]);
+
   const toggleNutrient = (id: NutrientId) => {
     setSelectedNutrients((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const toggleDailyTask = (taskId: string) => {
+    setCompletedDailyIds((prev) =>
+      prev.includes(taskId) ? prev.filter((id) => id !== taskId) : [...prev, taskId]
     );
   };
 
@@ -99,7 +134,6 @@ export default function NutriAppCoach() {
     );
   };
 
-  // Appel asynchrone vers notre Route Handler Next.js (/api/plan)
   const handleGenerateShoppingList = async () => {
     setIsLoadingPlan(true);
     setApiError(null);
@@ -162,6 +196,10 @@ export default function NutriAppCoach() {
       }),
     [selectedNutrients, drinksCoffeeOrTea, coffeeTime, lunchTime]
   );
+
+  const completedCount = completedDailyIds.filter((id) =>
+    timelineSlots.some((slot) => slot.id === id)
+  ).length;
 
   return (
     <main className="min-h-screen bg-zinc-50 text-zinc-900 py-10 px-4">
@@ -267,7 +305,31 @@ export default function NutriAppCoach() {
               </div>
             </div>
 
-            {/* Action Backend : Génération de la liste de courses */}
+            {/* Recherche d'aliments */}
+            <div className="space-y-1.5">
+              <label htmlFor="food-search" className="text-sm font-medium">
+                Rechercher un aliment ou une précision (ex. lentilles, avocat, héminique)
+              </label>
+              <div className="flex gap-2">
+                <Input
+                  id="food-search"
+                  type="text"
+                  placeholder="Filtrer les aliments..."
+                  value={foodSearch}
+                  onChange={(e) => setFoodSearch(e.target.value)}
+                />
+                {foodSearch && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setFoodSearch('')}
+                  >
+                    Effacer
+                  </Button>
+                )}
+              </div>
+            </div>
+
             <div className="pt-2 border-t flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <p className="text-xs text-zinc-500">
                 Génère une liste de courses consolidée (aliments riches + boosters) via l’API serveur.
@@ -332,30 +394,51 @@ export default function NutriAppCoach() {
           </Card>
         )}
 
-        {/* Repères horaires de la journée */}
+        {/* Repères horaires & Checklist quotidienne */}
         {timelineSlots.length > 0 && (
           <Card>
             <CardHeader>
-              <CardTitle>2. Repères horaires indicatifs de la journée</CardTitle>
-              <CardDescription>
-                Calculés à partir de tes horaires habituels pour éviter les collisions d’absorption.
-              </CardDescription>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <CardTitle>2. Checklist & repères horaires du jour ({todayKey})</CardTitle>
+                  <CardDescription>
+                    Coche chaque étape réalisée : la progression se réinitialise automatiquement le lendemain.
+                  </CardDescription>
+                </div>
+                <span className="text-xs font-mono font-semibold px-3 py-1 rounded-full bg-zinc-100 text-zinc-800">
+                  {completedCount} / {timelineSlots.length} validés
+                </span>
+              </div>
             </CardHeader>
             <CardContent className="space-y-3">
-              {timelineSlots.map((slot) => (
-                <div
-                  key={slot.id}
-                  className={`p-3 rounded-lg border flex flex-col sm:flex-row sm:items-center gap-3 ${TONE_STYLES[slot.tone]}`}
-                >
-                  <span className="font-mono text-sm font-bold px-2.5 py-1 rounded bg-white/80 w-fit">
-                    {slot.timeLabel}
-                  </span>
-                  <div className="space-y-0.5">
-                    <p className="text-sm font-semibold">{slot.title}</p>
-                    <p className="text-xs opacity-90">{slot.detail}</p>
-                  </div>
-                </div>
-              ))}
+              {timelineSlots.map((slot) => {
+                const isDone = completedDailyIds.includes(slot.id);
+                return (
+                  <button
+                    key={slot.id}
+                    type="button"
+                    onClick={() => toggleDailyTask(slot.id)}
+                    className={`w-full text-left p-3 rounded-lg border transition flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                      TONE_STYLES[slot.tone]
+                    } ${isDone ? 'opacity-65' : ''}`}
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                      <span className="font-mono text-sm font-bold px-2.5 py-1 rounded bg-white/80 w-fit">
+                        {slot.timeLabel}
+                      </span>
+                      <div className="space-y-0.5">
+                        <p className={`text-sm font-semibold ${isDone ? 'line-through' : ''}`}>
+                          {slot.title}
+                        </p>
+                        <p className="text-xs opacity-90">{slot.detail}</p>
+                      </div>
+                    </div>
+                    <span className="text-xs font-semibold px-2.5 py-1 rounded bg-white/90 w-fit">
+                      {isDone ? '✓ Fait' : 'À valider'}
+                    </span>
+                  </button>
+                );
+              })}
             </CardContent>
           </Card>
         )}
@@ -387,8 +470,14 @@ export default function NutriAppCoach() {
           <div className="grid gap-6 md:grid-cols-2">
             {selectedNutrients.map((id) => {
               const rule = NUTRIENT_RULES[id];
-              const compatibleFoods = rule.topFoods.filter((f) => f.diets.includes(diet));
-              const compatibleCombos = rule.mealCombos.filter((c) => c.diets.includes(diet));
+              const compatibleFoods = filterFoodsByDietAndQuery(
+                rule.topFoods,
+                diet,
+                foodSearch
+              );
+              const compatibleCombos = rule.mealCombos.filter((c) =>
+                c.diets.includes(diet)
+              );
 
               return (
                 <Card key={id} className="flex flex-col justify-between">
@@ -398,17 +487,25 @@ export default function NutriAppCoach() {
                   </CardHeader>
                   <CardContent className="space-y-5 text-sm">
                     <div>
-                      <h3 className="font-semibold mb-1.5">Aliments à privilégier ({DIET_LABELS[diet]})</h3>
-                      <ul className="space-y-1 text-zinc-700">
-                        {compatibleFoods.map((food) => (
-                          <li key={food.name} className="flex justify-between">
-                            <span>{food.name}</span>
-                            <span className="font-mono text-xs bg-zinc-100 px-2 py-0.5 rounded">
-                              {food.amount}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
+                      <h3 className="font-semibold mb-1.5">
+                        Aliments à privilégier ({DIET_LABELS[diet]})
+                      </h3>
+                      {compatibleFoods.length === 0 ? (
+                        <p className="text-xs text-zinc-500 italic">
+                          Aucun aliment ne correspond à « {foodSearch} » pour ce régime.
+                        </p>
+                      ) : (
+                        <ul className="space-y-1 text-zinc-700">
+                          {compatibleFoods.map((food) => (
+                            <li key={food.name} className="flex justify-between">
+                              <span>{food.name}</span>
+                              <span className="font-mono text-xs bg-zinc-100 px-2 py-0.5 rounded">
+                                {food.amount}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
                     </div>
 
                     <div className="p-3 rounded-lg bg-emerald-50 text-emerald-950 space-y-1">
