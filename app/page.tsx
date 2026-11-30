@@ -82,6 +82,31 @@ export default function NutriAppCoach() {
     } finally {
       setIsHydrated(true);
     }
+    fetch('/api/profile')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!data || !data.connected) return;
+        if (data.profile) {
+          if (data.profile.diet && data.profile.diet in DIET_LABELS) {
+            setDiet(data.profile.diet);
+          }
+          if (typeof data.profile.drinks_coffee_or_tea === 'boolean') {
+            setDrinksCoffeeOrTea(data.profile.drinks_coffee_or_tea);
+          }
+          if (typeof data.profile.coffee_time === 'string') {
+            setCoffeeTime(data.profile.coffee_time);
+          }
+          if (typeof data.profile.lunch_time === 'string') {
+            setLunchTime(data.profile.lunch_time);
+          }
+        }
+        if (Array.isArray(data.nutrients)) {
+          setSelectedNutrients(data.nutrients);
+        }
+      })
+      .catch(() => {
+        // Garde les préférences locales en cas d'indisponibilité réseau
+      });
   }, []);
 
   useEffect(() => {
