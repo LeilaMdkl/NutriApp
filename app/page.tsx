@@ -39,15 +39,16 @@ export default function NutriAppCoach() {
   const [foodSearch, setFoodSearch] = useState<string>('');
   const [isHydrated, setIsHydrated] = useState<boolean>(false);
 
-  // Suivi quotidien (réinitialisé automatiquement chaque jour)
-  const [todayKey, setTodayKey] = useState<string>(() => getLocalDateKey());
+  const [todayKey, setTodayKey] = useState<string>('');
   const [completedDailyIds, setCompletedDailyIds] = useState<string[]>([]);
 
-  // Liste de courses via API
   const [shoppingList, setShoppingList] = useState<ShoppingItem[]>([]);
   const [checkedItems, setCheckedItems] = useState<string[]>([]);
   const [isLoadingPlan, setIsLoadingPlan] = useState<boolean>(false);
   const [apiError, setApiError] = useState<string | null>(null);
+
+  const [isSyncingDb, setIsSyncingDb] = useState<boolean>(false);
+  const [dbStatusMessage, setDbStatusMessage] = useState<string | null>(null);
 
   useEffect(() => {
     const currentDateKey = getLocalDateKey();
@@ -165,6 +166,37 @@ export default function NutriAppCoach() {
     }
   };
 
+  const handleSaveToSupabase = async () => {
+    setIsSyncingDb(true);
+    setDbStatusMessage(null);
+
+    try {
+      const response = await fetch('/api/profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          nutrients: selectedNutrients,
+          diet,
+          drinksCoffeeOrTea,
+          coffeeTime,
+          lunchTime,
+        }),
+      });
+
+      const data = await response.json();
+      if (!response.ok) {
+        setDbStatusMessage(`⚠️ ${data.error || 'Erreur de sauvegarde BDD.'}`);
+        return;
+      }
+
+      setDbStatusMessage('✅ Profil et carences enregistrés dans PostgreSQL (Supabase).');
+    } catch {
+      setDbStatusMessage('⚠️ Impossible de joindre /api/profile.');
+    } finally {
+      setIsSyncingDb(false);
+    }
+  };
+
   const crossAlerts = useMemo(() => {
     const alerts: string[] = [];
     if (selectedNutrients.includes('iron') && selectedNutrients.includes('zinc')) {
@@ -216,12 +248,11 @@ export default function NutriAppCoach() {
           </p>
         </header>
 
-        {/* Étape 1 : Profil & Carences */}
         <Card>
           <CardHeader>
             <CardTitle>1. Tes carences & habitudes</CardTitle>
             <CardDescription>
-              Tes préférences sont sauvegardées localement dans ton navigateur.
+              Sauvegarde instantanée en local + synchronisation possible vers PostgreSQL (Supabase).
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-6">
@@ -305,7 +336,6 @@ export default function NutriAppCoach() {
               </div>
             </div>
 
-            {/* Recherche d'aliments */}
             <div className="space-y-1.5">
               <label htmlFor="food-search" className="text-sm font-medium">
                 Rechercher un aliment ou une précision (ex. lentilles, avocat, héminique)
@@ -330,19 +360,32 @@ export default function NutriAppCoach() {
               </div>
             </div>
 
-            <div className="pt-2 border-t flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <p className="text-xs text-zinc-500">
-                Génère une liste de courses consolidée (aliments riches + boosters) via l’API serveur.
-              </p>
-              <Button
-                type="button"
-                onClick={handleGenerateShoppingList}
-                disabled={isLoadingPlan || selectedNutrients.length === 0}
-                className="bg-zinc-900 hover:bg-zinc-800"
-              >
-                {isLoadingPlan ? 'Génération...' : 'Générer ma liste de courses'}
-              </Button>
+            <div className="pt-2 border-t flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  onClick={handleGenerateShoppingList}
+                  disabled={isLoadingPlan || selectedNutrients.length === 0}
+                  className="bg-zinc-900 hover:bg-zinc-800"
+                >
+                  {isLoadingPlan ? 'Génération...' : 'Générer ma liste de courses'}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={handleSaveToSupabase}
+                  disabled={isSyncingDb}
+                >
+                  {isSyncingDb ? 'Sauvegarde...' : 'Sauvegarder sur Supabase'}
+                </Button>
+              </div>
             </div>
+
+            {dbStatusMessage && (
+              <p className="text-sm bg-zinc-100 p-3 rounded-lg border border-zinc-200">
+                {dbStatusMessage}
+              </p>
+            )}
 
             {apiError && (
               <p className="text-sm text-rose-600 bg-rose-50 p-3 rounded-lg border border-rose-200">
@@ -352,7 +395,6 @@ export default function NutriAppCoach() {
           </CardContent>
         </Card>
 
-        {/* Liste de courses générée par l'API */}
         {shoppingList.length > 0 && (
           <Card className="border-emerald-200">
             <CardHeader>
@@ -394,7 +436,6 @@ export default function NutriAppCoach() {
           </Card>
         )}
 
-        {/* Repères horaires & Checklist quotidienne */}
         {timelineSlots.length > 0 && (
           <Card>
             <CardHeader>
@@ -443,7 +484,6 @@ export default function NutriAppCoach() {
           </Card>
         )}
 
-        {/* Alertes croisées intelligentes */}
         {crossAlerts.length > 0 && (
           <Card className="border-amber-300 bg-amber-50/70">
             <CardHeader>
@@ -461,7 +501,6 @@ export default function NutriAppCoach() {
           </Card>
         )}
 
-        {/* Résultats détaillés par carence */}
         {selectedNutrients.length === 0 ? (
           <p className="text-center text-zinc-500 py-8">
             Sélectionne au moins une carence ci-dessus pour générer tes recommandations.
