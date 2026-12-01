@@ -1,21 +1,20 @@
 import { NextResponse } from 'next/server';
-import { getSupabaseClient } from '@/lib/supabase';
-
-const DEFAULT_PROFILE_ID = 'demo-user';
+import { getServerSupabase, getActiveProfileId } from '@/lib/supabase-server';
 
 export async function GET(request: Request) {
-  const supabase = getSupabaseClient();
+  const supabase = await getServerSupabase();
   if (!supabase) {
     return NextResponse.json({ error: 'Supabase non configuré.' }, { status: 500 });
   }
 
+  const profileId = await getActiveProfileId();
   const { searchParams } = new URL(request.url);
   const logDate = searchParams.get('date') || new Date().toISOString().slice(0, 10);
 
   const { data, error } = await supabase
     .from('daily_logs')
     .select('nutrient_id')
-    .eq('profile_id', DEFAULT_PROFILE_ID)
+    .eq('profile_id', profileId)
     .eq('log_date', logDate);
 
   if (error) {
@@ -27,11 +26,12 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const supabase = getSupabaseClient();
+  const supabase = await getServerSupabase();
   if (!supabase) {
     return NextResponse.json({ error: 'Supabase non configuré.' }, { status: 500 });
   }
 
+  const profileId = await getActiveProfileId();
   const body = await request.json();
   const { date, nutrientId, completed } = body as {
     date?: string;
@@ -49,7 +49,7 @@ export async function POST(request: Request) {
   if (completed) {
     const { error } = await supabase.from('daily_logs').upsert(
       {
-        profile_id: DEFAULT_PROFILE_ID,
+        profile_id: profileId,
         log_date: date,
         nutrient_id: nutrientId,
       },
@@ -63,7 +63,7 @@ export async function POST(request: Request) {
     const { error } = await supabase
       .from('daily_logs')
       .delete()
-      .eq('profile_id', DEFAULT_PROFILE_ID)
+      .eq('profile_id', profileId)
       .eq('log_date', date)
       .eq('nutrient_id', nutrientId);
 

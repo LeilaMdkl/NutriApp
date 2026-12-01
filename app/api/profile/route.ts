@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getSupabaseClient } from '@/lib/supabase';
+import { getServerSupabase, getActiveProfileId } from '@/lib/supabase-server';
 import { NutrientId, DietType } from '@/lib/nutrients-rules';
 
 const VALID_NUTRIENTS: NutrientId[] = [
@@ -18,10 +18,8 @@ const VALID_DIETS: DietType[] = [
   'vegan',
 ];
 
-const DEFAULT_PROFILE_ID = 'demo-user-local';
-
 export async function GET() {
-  const supabase = getSupabaseClient();
+  const supabase = await getServerSupabase();
   if (!supabase) {
     return NextResponse.json(
       { connected: false, message: 'Supabase non configuré (.env.local manquant).' },
@@ -29,10 +27,12 @@ export async function GET() {
     );
   }
 
+  const profileId = await getActiveProfileId();
+
   const { data: profile, error: profileError } = await supabase
     .from('user_profiles')
     .select('*')
-    .eq('id', DEFAULT_PROFILE_ID)
+    .eq('id', profileId)
     .maybeSingle();
 
   if (profileError) {
@@ -42,7 +42,7 @@ export async function GET() {
   const { data: deficiencies, error: defError } = await supabase
     .from('user_deficiencies')
     .select('nutrient_id')
-    .eq('profile_id', DEFAULT_PROFILE_ID);
+    .eq('profile_id', profileId);
 
   if (defError) {
     return NextResponse.json({ error: defError.message }, { status: 500 });
@@ -56,7 +56,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const supabase = getSupabaseClient();
+  const supabase = await getServerSupabase();
   if (!supabase) {
     return NextResponse.json(
       { error: 'Configure NEXT_PUBLIC_SUPABASE_URL et NEXT_PUBLIC_SUPABASE_ANON_KEY dans .env.local.' },
@@ -65,6 +65,7 @@ export async function POST(request: Request) {
   }
 
   try {
+    const profileId = await getActiveProfileId();
     const body = await request.json();
 
     const diet: DietType =
@@ -94,7 +95,7 @@ export async function POST(request: Request) {
     const { error: upsertError } = await supabase
       .from('user_profiles')
       .upsert({
-        id: DEFAULT_PROFILE_ID,
+        id: profileId,
         diet,
         drinks_coffee_or_tea: drinksCoffeeOrTea,
         coffee_time: coffeeTime,
@@ -109,7 +110,7 @@ export async function POST(request: Request) {
     const { error: deleteError } = await supabase
       .from('user_deficiencies')
       .delete()
-      .eq('profile_id', DEFAULT_PROFILE_ID);
+      .eq('profile_id', profileId);
 
     if (deleteError) {
       return NextResponse.json({ error: deleteError.message }, { status: 500 });
@@ -117,7 +118,7 @@ export async function POST(request: Request) {
 
     if (nutrients.length > 0) {
       const rowsToInsert = nutrients.map((nutrientId) => ({
-        profile_id: DEFAULT_PROFILE_ID,
+        profile_id: profileId,
         nutrient_id: nutrientId,
       }));
 
