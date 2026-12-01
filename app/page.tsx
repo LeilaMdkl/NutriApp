@@ -82,6 +82,7 @@ export default function NutriAppCoach() {
     } finally {
       setIsHydrated(true);
     }
+
     fetch('/api/profile')
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
@@ -106,6 +107,17 @@ export default function NutriAppCoach() {
       })
       .catch(() => {
         // Garde les préférences locales en cas d'indisponibilité réseau
+      });
+
+    fetch(`/api/daily-logs?date=${currentDateKey}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data && Array.isArray(data.completedIds)) {
+          setCompletedDailyIds(data.completedIds);
+        }
+      })
+      .catch(() => {
+        // Garde les données locales en cas d'indisponibilité réseau
       });
   }, []);
 
@@ -143,15 +155,46 @@ export default function NutriAppCoach() {
   }, [todayKey, completedDailyIds, isHydrated]);
 
   const toggleNutrient = (id: NutrientId) => {
-    setSelectedNutrients((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-    );
-  };
+    const nextNutrients = selectedNutrients.includes(id)
+      ? selectedNutrients.filter((item) => item !== id)
+      : [...selectedNutrients, id];
 
+    setSelectedNutrients(nextNutrients);
+
+    fetch('/api/profile', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        nutrients: nextNutrients,
+        diet,
+        drinksCoffeeOrTea,
+        coffeeTime,
+        lunchTime,
+      }),
+    }).catch(() => {
+      // Garde la mise à jour locale même si le réseau échoue
+    });
+  };
+  
   const toggleDailyTask = (taskId: string) => {
+    const nextCompleted = !completedDailyIds.includes(taskId);
+
     setCompletedDailyIds((prev) =>
-      prev.includes(taskId) ? prev.filter((id) => id !== taskId) : [...prev, taskId]
+      nextCompleted ? [...prev, taskId] : prev.filter((id) => id !== taskId)
     );
+
+    const dateKey = todayKey || getLocalDateKey();
+    fetch('/api/daily-logs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        date: dateKey,
+        nutrientId: taskId,
+        completed: nextCompleted,
+      }),
+    }).catch(() => {
+      // Garde la mise à jour locale même si le réseau échoue
+    });
   };
 
   const toggleCheckedItem = (name: string) => {
@@ -519,7 +562,7 @@ export default function NutriAppCoach() {
             <CardContent className="space-y-2">
               {crossAlerts.map((alert, idx) => (
                 <p key={idx} className="text-sm text-amber-900">
-                  • {alert}
+- {alert}
                 </p>
               ))}
             </CardContent>
