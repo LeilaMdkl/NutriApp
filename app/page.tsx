@@ -13,6 +13,7 @@ import type { ShoppingItem } from '@/app/api/plan/route';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import AuthBanner from '@/components/ui/AuthBanner';
 
 const PREFS_STORAGE_KEY = 'nutriapp_prefs_v1';
 const DAILY_STORAGE_KEY = 'nutriapp_daily_v1';
@@ -175,7 +176,7 @@ export default function NutriAppCoach() {
       // Garde la mise à jour locale même si le réseau échoue
     });
   };
-  
+
   const toggleDailyTask = (taskId: string) => {
     const nextCompleted = !completedDailyIds.includes(taskId);
 
@@ -304,6 +305,7 @@ export default function NutriAppCoach() {
   return (
     <main className="min-h-screen bg-zinc-50 text-zinc-900 py-10 px-4">
       <div className="max-w-4xl mx-auto space-y-8">
+        <AuthBanner />
         <header className="space-y-2">
           <span className="inline-block text-xs font-semibold uppercase tracking-wider px-3 py-1 rounded-full bg-emerald-100 text-emerald-800">
             NutriApp • Coach Anti-Carences
